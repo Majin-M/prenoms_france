@@ -26,7 +26,7 @@ Copie fidèle du fichier Parquet de l'INSEE, chargée par `ingest.py`. Les colon
 | `niveau_geographique` | VARCHAR | `FRANCE`, `REG` ou `DEP` |
 | `geographie` | VARCHAR | Code de la zone, à lire avec `niveau_geographique` |
 | `valeur` | INTEGER | Nombre de naissances, arrondi à un multiple de 5 |
-| `rang` | INTEGER | Rang du prénom pour l'année, le sexe et la zone |
+| `rang` | INTEGER | Rang du prénom pour l'année, le sexe et la zone ; ex aequo départagés dans un ordre arbitraire |
 | `_loaded_at` | TIMESTAMP WITH TIME ZONE | Date et heure du chargement |
 | `_source_sha256` | VARCHAR | Empreinte sha256 du fichier chargé |
 
@@ -40,13 +40,18 @@ Nettoyage et typage de `raw.prenoms`, sans filtre ni agrégation : tous les nive
 | `prenom` | VARCHAR | Prénom en majuscules, accents et apostrophes conservés | `STEVEN` |
 | `annee` | INTEGER | Année de naissance | `1992` |
 | `nombre_naissances` | INTEGER | Naissances, arrondies à un multiple de 5 (minimum 5) | `2045` |
-| `rang` | INTEGER | Rang du prénom pour l'année, le sexe et la zone (1 = le plus donné) | `43` |
+| `rang` | INTEGER | Rang du prénom pour l'année, le sexe et la zone (1 = le plus donné), de 1 à n sans ex aequo | `43` |
 | `niveau_geo` | VARCHAR | `FRANCE`, `REG` ou `DEP` | `FRANCE` |
 | `geo_code` | VARCHAR | Code de la zone : `F` pour la France, 2 chiffres pour une région, 2 chiffres, `2A`, `2B` ou `971` à `976` pour un département | `F` |
 | `_loaded_at` | TIMESTAMP WITH TIME ZONE | Repris de `raw` | |
 | `_source_sha256` | VARCHAR | Repris de `raw` | |
 
 Une zone s'identifie par `niveau_geo` + `geo_code` : `11` désigne l'Île-de-France en `REG` et l'Aude en `DEP`.
+
+**À savoir**
+
+- **`rang` départage les ex aequo dans un ordre arbitraire.** Il numérote les prénoms de 1 à n et suit l'ordre des effectifs (test `assert_rang_ordonne_par_effectif`), mais 95,6 % des lignes partagent leur effectif avec un autre prénom du groupe, et l'ordre entre eux n'est pas alphabétique. Pour un classement stable, utiliser `rank()` sur `nombre_naissances`.
+- **Un prénom peut exister avec et sans tiret** (JEAN-PIERRE et JEANPIERRE, LOU-ANNE et LOUANNE), comme avec et sans accent. Chaque orthographe a ses propres lignes.
 
 ## `marts.mart_prenoms_serie_nationale`
 
@@ -62,7 +67,7 @@ Série annuelle complète de chaque prénom au niveau France, de 1900 à la dern
 | `sexe` | VARCHAR | `M` ou `F` | `M` |
 | `annee` | INTEGER | Année de naissance | `1992` |
 | `nombre_naissances` | INTEGER | Naissances publiées ; `0` si le prénom est absent du fichier cette année-là | `2045` |
-| `rang` | INTEGER | Rang national ; vide si le prénom est absent du fichier | `43` |
+| `rang` | INTEGER | Rang national, ex aequo départagés dans un ordre arbitraire ; vide si le prénom est absent du fichier | `43` |
 | `est_publie` | BOOLEAN | Vrai si l'INSEE publie une ligne pour ce prénom, ce sexe et cette année | `true` |
 | `part_naissances` | DOUBLE | Part du prénom parmi les naissances recensées dans le fichier, même année et même sexe (entre 0 et 1) | `0.0053` |
 

@@ -2,7 +2,7 @@
 
 [![Pipeline](https://github.com/Majin-M/prenoms_france/actions/workflows/pipeline.yml/badge.svg)](https://github.com/Majin-M/prenoms_france/actions/workflows/pipeline.yml)
 
-Pipeline de données construit sur le **fichier des prénoms de l'INSEE** (édition juillet 2026, 6,6 millions de lignes) : ingestion traçable, modèle en couches dans DuckDB, 39 tests de qualité avec dbt, puis export JSON lu par le portfolio : [voir la page du projet](https://portfolio-data-lovat.vercel.app/projets/prenoms-de-france/).
+Pipeline de données construit sur le **fichier des prénoms de l'INSEE** (édition juillet 2026, 6,6 millions de lignes) : ingestion traçable, modèle en couches dans DuckDB, 40 tests de qualité avec dbt, puis export JSON lu par le portfolio : [voir la page du projet](https://portfolio-data-lovat.vercel.app/projets/prenoms-de-france/).
 
 **Stack** : Python (ingestion et export), DuckDB (stockage), dbt (transformations et tests), GitHub Actions (intégration continue).
 
@@ -40,7 +40,7 @@ Chaque colonne est décrite dans le [catalogue de données](docs/catalogue_de_do
 `run.ps1` enchaîne trois étapes et s'arrête à la première en échec :
 
 1. `ingest.py` télécharge le fichier INSEE, vérifie son schéma et remplace la table `raw.prenoms`.
-2. `dbt build` crée les modèles `staging` et `marts` et lance les 39 tests. Un test en échec bloque les modèles qui en dépendent.
+2. `dbt build` crée les modèles `staging` et `marts` et lance les 40 tests. Un test en échec bloque les modèles qui en dépendent.
 3. `export.py` écrit les fichiers JSON dans `exports/`, avec le résumé de l'exécution dbt (modèles, durées, tests par statut) dans `metadata.json`.
 
 À chaque push et pull request sur `main`, GitHub Actions ([pipeline.yml](.github/workflows/pipeline.yml)) rejoue tout le pipeline sur Linux avec le vrai fichier INSEE ; un test en échec fait échouer le workflow. Les versions de Python et des dépendances sont figées (`requirements.txt`). Les données ne changent qu'une fois par an, à chaque édition de l'INSEE : le portfolio garde une copie des fichiers JSON.
@@ -64,10 +64,10 @@ Chaque colonne est décrite dans le [catalogue de données](docs/catalogue_de_do
 
 ## Qualité des données
 
-39 tests dbt, lancés à chaque `dbt build` :
+40 tests dbt, lancés à chaque `dbt build` :
 
 - **28 tests génériques** : `not_null`, `unique` et `accepted_values`, sur les colonnes de chaque modèle.
-- **10 tests singuliers bloquants** : grain unique, effectifs multiples de 5, années continues depuis 1900, couverture de chaque zone (Mayotte à partir de 2012), cohérence des codes géographiques avec leur niveau, absence de ligne de regroupement des prénoms rares, série nationale complète, conservation des naissances entre staging et mart, somme des parts égale à 1, cohérence des indicateurs de diversité.
+- **11 tests singuliers bloquants** : grain unique, effectifs multiples de 5, rang ordonné par effectif, années continues depuis 1900, couverture de chaque zone (Mayotte à partir de 2012), cohérence des codes géographiques avec leur niveau, absence de ligne de regroupement des prénoms rares, série nationale complète, conservation des naissances entre staging et mart, somme des parts égale à 1, cohérence des indicateurs de diversité.
 - **1 avertissement** : écart entre la somme des régions et le total France.
 
 Les constats qui justifient chaque test sont détaillés dans [NOTES.md](NOTES.md).
@@ -82,6 +82,8 @@ Les constats qui justifient chaque test sont détaillés dans [NOTES.md](NOTES.m
 - **Mayotte n'est couverte qu'à partir de 2012.** Avant 2012, le fichier porte sur la France hors Mayotte : le périmètre change donc en cours de série. L'effet sur les totaux est faible (0,4 % à 0,7 % des naissances), mais plus visible sur le nombre de prénoms distincts, car Mayotte apporte des prénoms rares ailleurs en France (environ 2 % des prénoms publiés chaque année). Pour Mayotte, une année avant 2012 n'est pas une année sans naissance : elle n'est pas couverte.
 - **Avant 1946, l'exhaustivité n'est pas garantie** d'après l'INSEE. Les comparaisons entre avant et après 1946 sont donc à prendre avec prudence.
 - **Les indicateurs de diversité sous-estiment la diversité réelle**, puisque les prénoms les plus rares ne sont pas comptés.
+- **`rang` départage les ex aequo dans un ordre arbitraire.** Il classe bien les prénoms par effectif, de 1 à n, mais 95,6 % des lignes partagent leur effectif avec un autre prénom de la même année, du même sexe et de la même zone, et l'ordre entre eux n'est ni alphabétique ni expliqué. Au niveau France, la moitié des lignes valent 5 : leur rang ne dit rien. Pour un classement stable, recalculer le rang sur `nombre_naissances`.
+- **Des prénoms existent avec et sans tiret** (JEAN-PIERRE et JEANPIERRE, LOU-ANNE et LOUANNE) : 416 cas au niveau France. Certains sont de vraies orthographes, d'autres des erreurs de saisie, et le fichier ne permet pas de les distinguer. Ils ne sont pas regroupés ; la forme minoritaire pèse 0,04 % des naissances.
 
 ## Données source
 
