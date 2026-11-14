@@ -35,6 +35,8 @@ Chaque colonne est décrite dans le [catalogue de données](docs/catalogue_de_do
 
 **En 1900, près d'un enfant sur deux recevait l'un des 10 prénoms les plus donnés. En 2025, c'est environ un sur dix.** Marie portait à elle seule 20,6 % des naissances de filles en 1900. Chez les garçons, la concentration culmine en 1945 (50 %), puis les deux courbes se rejoignent et baissent ensemble à partir des années 1970.
 
+**Les prénoms mixtes reviennent.** En 2025, 1,55 % des enfants (9 150) portent un prénom plus souvent donné à l'autre sexe cette année-là : sept fois plus qu'en 1982 (0,21 %), presque autant qu'en 1955, au temps des DOMINIQUE (1,69 %). En 2025, CAMILLE est même donné à plus de garçons (915) que de filles (640). CAMILLE passe de 35 % de filles dans les années 1900 à 93 % dans les années 1990, puis 51 % dans les années 2020 ; ANDREA et EDEN deviennent surtout des prénoms de garçon, CHARLIE de fille. MARIE a été donné à 26 755 garçons, surtout au début du siècle, et 90 des 100 prénoms de garçons les plus donnés l'ont été au moins une fois à une fille.
+
 ## Exécution
 
 `run.ps1` enchaîne trois étapes et s'arrête à la première en échec :
