@@ -73,6 +73,110 @@ models:
         tests:
           - not_null
 
+  - name: mart_cycles_de_vie_prenoms
+    description: >
+      Trajectoire de chaque prénom entré dans le risque (au moins 30 naissances une année) :
+      entrée, pic, vitesse d'adoption avant le pic, abandon. Définitions reprises de
+      Berger & Le Mens (2009). Les prénoms dont le cycle n'est pas terminé sont censurés à droite.
+    columns:
+      - name: prenom
+        tests:
+          - not_null
+      - name: sexe
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["M", "F"]
+      - name: total_naissances
+        description: Naissances publiées pour ce prénom et ce sexe, toutes années confondues.
+        tests:
+          - not_null
+      - name: annee_entree_risque
+        description: Première année à au moins 30 naissances, seuil d'entrée dans la population étudiée.
+        tests:
+          - not_null
+      - name: annee_pic
+        description: Année où la part du prénom parmi les naissances du même sexe est maximale.
+        tests:
+          - not_null
+      - name: part_pic
+        description: Part atteinte au pic, entre 0 et 1.
+        tests:
+          - not_null
+      - name: annee_abandon
+        description: >
+          Première année après le pic où la part retombe sous 10 % de la part du pic ;
+          null si le prénom est encore au-dessus du seuil la dernière année publiée.
+      - name: est_abandonne
+        description: Vrai si l'abandon est observé dans la période couverte par le fichier.
+        tests:
+          - not_null
+      - name: duree_montee
+        description: >
+          Années entre le dernier passage sous 10 % du pic avant celui-ci et le pic lui-même ;
+          null pour un prénom déjà au-dessus du seuil en 1900.
+      - name: duree_declin
+        description: Années entre le pic et l'abandon ; null tant que l'abandon n'est pas observé.
+      - name: duree_observee
+        description: >
+          Années de recul depuis le pic : jusqu'à l'abandon, ou jusqu'à la dernière année
+          publiée pour un cycle inachevé. C'est la durée utilisée par l'estimation de survie.
+        tests:
+          - not_null
+      - name: vitesse_adoption
+        description: >
+          Taux de croissance annuel moyen de la part sur les cinq années précédant le pic :
+          (part_pic / part cinq ans plus tôt)^(1/5) - 1. Null si la part était nulle ou inconnue.
+      - name: est_eligible
+        description: >
+          Vrai pour la population d'analyse : prénom né après 1900 et vitesse d'adoption calculable.
+        tests:
+          - not_null
+
+  - name: mart_survie_prenoms_apres_le_pic
+    description: >
+      Courbes de survie de Kaplan-Meier après le pic, par tercile de vitesse d'adoption.
+      Tiennent compte des prénoms dont le cycle n'est pas terminé au lieu de les écarter.
+    columns:
+      - name: groupe_vitesse
+        description: Tercile de vitesse d'adoption, de lent à rapide.
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["lent", "moyen", "rapide"]
+      - name: annees_depuis_pic
+        description: Nombre d'années écoulées depuis le pic du prénom.
+        tests:
+          - not_null
+      - name: nombre_prenoms
+        description: Effectif du groupe, constant sur toute la courbe.
+        tests:
+          - not_null
+      - name: vitesse_min
+        description: Vitesse d'adoption la plus faible du groupe (borne basse du tercile).
+        tests:
+          - not_null
+      - name: vitesse_max
+        description: Vitesse d'adoption la plus forte du groupe (borne haute du tercile).
+        tests:
+          - not_null
+      - name: nombre_a_risque
+        description: Prénoms encore suivis à cette échéance, abandons de l'année compris.
+        tests:
+          - not_null
+      - name: nombre_abandons
+        description: Prénoms abandonnés exactement à cette échéance.
+        tests:
+          - not_null
+      - name: survie
+        description: >
+          Probabilité qu'un prénom du groupe soit encore au-dessus de 10 % de son pic,
+          autant d'années après celui-ci. Vaut 1 à l'année du pic.
+        tests:
+          - not_null
+
   - name: mart_ecart_regions_france
     description: >
       Écart annuel entre le total France et la somme des régions, tous sexes confondus.

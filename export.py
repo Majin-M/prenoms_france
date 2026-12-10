@@ -13,6 +13,13 @@ Objectif :
         naissances recensées, qui sert de dénominateur aux parts.
       - ecart_regions.json : écart annuel entre le total France et la somme
         des régions.
+      - cycles_de_vie.json : un cycle par prénom (pic, vitesse d'adoption,
+        montée, déclin), au format colonnes + lignes pour rester léger, avec
+        un résumé chiffré que le site affiche tel quel plutôt que de le
+        recalculer.
+      - survie_apres_le_pic.json : courbes de survie de Kaplan-Meier par
+        tercile de vitesse d'adoption, avec les bornes, l'effectif et la
+        médiane de chaque groupe.
       - metadata.json : date de génération, empreinte de la source, nombres
         de lignes, années couvertes, règles de lecture pour le site, et résumé
         de la dernière exécution dbt (modèles, tests, durées).
@@ -143,6 +150,126 @@ def exporter_ecart_regions(con, chemin: Path) -> int:
     ])
 
 
+#: Colonnes exportées pour chaque cycle de vie, dans l'ordre des lignes du fichier.
+COLONNES_CYCLES = [
+    "prenom", "sexe", "annee_pic", "part_pic", "vitesse_adoption",
+    "duree_montee", "duree_declin", "duree_observee", "est_abandonne", "total_naissances",
+]
+
+
+def exporter_cycles_de_vie(con, chemin: Path) -> tuple[int, int]:
+    """Cycles de vie des prénoms éligibles, en colonnes + lignes, avec leur résumé.
+
+    Le format compact (une liste de valeurs par prénom plutôt qu'un objet) divise
+    la taille du fichier par trois : le site reçoit l'ordre des colonnes avec les
+    données. Renvoie (nombre de prénoms, octets écrits).
+    """
+    lignes = con.execute(f"""
+        SELECT {", ".join(COLONNES_CYCLES)}
+        FROM marts.mart_cycles_de_vie_prenoms
+        WHERE est_eligible
+        ORDER BY total_naissances DESC, prenom, sexe
+    """).fetchall()
+
+    # Les durées restent entières ; les parts et la vitesse sont arrondies
+    # au-delà de ce que le site affiche, pour ne pas gonfler le fichier.
+    donnees = [
+        [prenom, sexe, annee_pic, round(part_pic, 6), round(vitesse, 4),
+         montee, declin, observee, abandonne, total]
+        for prenom, sexe, annee_pic, part_pic, vitesse,
+            montee, declin, observee, abandonne, total in lignes
+    ]
+
+    resume = con.execute("""
+        WITH cycles AS (
+            SELECT * FROM marts.mart_cycles_de_vie_prenoms
+        ),
+        complets AS (
+            SELECT * FROM cycles
+            WHERE est_eligible AND est_abandonne AND duree_montee IS NOT NULL
+        )
+        SELECT
+            (SELECT count(*) FROM cycles)                                           AS nombre_cycles,
+            (SELECT count(*) FROM cycles WHERE est_eligible)                        AS nombre_eligibles,
+            (SELECT count(*) FROM cycles WHERE est_eligible AND est_abandonne)      AS nombre_abandonnes,
+            (SELECT count(*) FROM cycles WHERE est_eligible AND NOT est_abandonne)  AS nombre_censures,
+            (SELECT median(duree_montee) FROM complets)                             AS duree_montee_mediane,
+            (SELECT median(duree_declin) FROM complets)                             AS duree_declin_mediane,
+            (SELECT count(*) FILTER (WHERE duree_declin > duree_montee) * 1.0 / count(*)
+             FROM complets)                                                         AS part_declin_plus_long,
+            (SELECT corr(duree_montee, duree_declin) FROM complets)                 AS correlation_montee_declin,
+            (SELECT corr(ln(1 + vitesse_adoption), ln(total_naissances))
+             FROM cycles WHERE est_eligible)                                        AS correlation_vitesse_total,
+            (SELECT avg(vitesse_adoption) FROM cycles WHERE est_eligible AND sexe = 'F') AS vitesse_moyenne_f,
+            (SELECT avg(vitesse_adoption) FROM cycles WHERE est_eligible AND sexe = 'M') AS vitesse_moyenne_m
+    """).fetchone()
+    (nombre_cycles, nombre_eligibles, nombre_abandonnes, nombre_censures,
+     montee_mediane, declin_mediane, part_declin_plus_long,
+     correlation_montee_declin, correlation_vitesse_total,
+     vitesse_moyenne_f, vitesse_moyenne_m) = resume
+
+    octets = ecrire_json(chemin, {
+        "colonnes": COLONNES_CYCLES,
+        "prenoms": donnees,
+        "resume": {
+            "nombre_cycles": nombre_cycles,
+            "nombre_eligibles": nombre_eligibles,
+            "nombre_abandonnes": nombre_abandonnes,
+            "nombre_censures": nombre_censures,
+            "duree_montee_mediane": montee_mediane,
+            "duree_declin_mediane": declin_mediane,
+            "part_declin_plus_long": round(part_declin_plus_long, 4),
+            "correlation_montee_declin": round(correlation_montee_declin, 4),
+            "correlation_vitesse_total": round(correlation_vitesse_total, 4),
+            "vitesse_moyenne": {"F": round(vitesse_moyenne_f, 4), "M": round(vitesse_moyenne_m, 4)},
+        },
+    })
+    return len(donnees), octets
+
+
+def exporter_survie(con, chemin: Path) -> int:
+    """Courbes de Kaplan-Meier par groupe de vitesse, précédées du résumé des groupes."""
+    groupes = con.execute("""
+        SELECT
+            groupe_vitesse,
+            any_value(nombre_prenoms)                                   AS nombre_prenoms,
+            any_value(vitesse_min)                                      AS vitesse_min,
+            any_value(vitesse_max)                                      AS vitesse_max,
+            min(annees_depuis_pic) FILTER (WHERE survie <= 0.5)         AS mediane_survie,
+            max(survie) FILTER (WHERE annees_depuis_pic = 10)           AS survie_10_ans,
+            max(survie) FILTER (WHERE annees_depuis_pic = 20)           AS survie_20_ans
+        FROM marts.mart_survie_prenoms_apres_le_pic
+        GROUP BY groupe_vitesse
+        ORDER BY vitesse_min
+    """).fetchall()
+
+    # [années depuis le pic, survie, prénoms encore suivis] : le dernier terme dit
+    # jusqu'où la courbe repose sur assez de prénoms pour être montrée.
+    courbes = defaultdict(list)
+    for groupe, annees, survie, a_risque in con.execute("""
+        SELECT groupe_vitesse, annees_depuis_pic, survie, nombre_a_risque
+        FROM marts.mart_survie_prenoms_apres_le_pic
+        ORDER BY groupe_vitesse, annees_depuis_pic
+    """).fetchall():
+        courbes[groupe].append([annees, round(survie, 5), a_risque])
+
+    return ecrire_json(chemin, {
+        "groupes": [
+            {
+                "groupe": groupe,
+                "nombre_prenoms": nombre,
+                "vitesse_min": round(vitesse_min, 4),
+                "vitesse_max": round(vitesse_max, 4),
+                "mediane_survie": mediane,
+                "survie_10_ans": round(survie_10, 5),
+                "survie_20_ans": round(survie_20, 5),
+            }
+            for groupe, nombre, vitesse_min, vitesse_max, mediane, survie_10, survie_20 in groupes
+        ],
+        "courbes": courbes,
+    })
+
+
 def resumer_dbt() -> dict | None:
     """Résume dbt/target/run_results.json : modèles, tests par statut, durées."""
     if not RUN_RESULTS.is_file():
@@ -189,6 +316,11 @@ def exporter_metadata(con, chemin: Path, lignes_series: int) -> int:
             "series_exportees": lignes_series,
         },
         "fichiers_series": "series/<INITIALE>.json : initiale sans accent, en majuscule",
+        "cycles_de_vie": "colonnes + lignes : une liste de valeurs par prénom, dans l'ordre de « colonnes ». "
+                         "Pic, vitesse d'adoption sur les cinq ans qui le précèdent et abandon sous 10 % du pic, "
+                         "définitions de Berger & Le Mens (2009). duree_declin est nulle tant que l'abandon "
+                         "n'est pas observé : ces cycles inachevés sont comptés par la courbe de survie, pas "
+                         "par les moyennes.",
         "annees_absentes": "une année absente d'une série vaut 0 : aucune naissance ou trop peu pour être publiées",
         "parts": "nombre_naissances / diversite.nombre_naissances (même année, même sexe) : "
                  "part parmi les naissances recensées dans le fichier des prénoms",
@@ -214,6 +346,10 @@ def main() -> int:
                 octets_diversite = exporter_diversite(con, EXPORTS / "diversite.json")
             with etape("Écart régions / France"):
                 exporter_ecart_regions(con, EXPORTS / "ecart_regions.json")
+            with etape("Cycles de vie des prénoms"):
+                cycles, octets_cycles = exporter_cycles_de_vie(con, EXPORTS / "cycles_de_vie.json")
+            with etape("Survie après le pic"):
+                octets_survie = exporter_survie(con, EXPORTS / "survie_apres_le_pic.json")
             with etape("Métadonnées"):
                 exporter_metadata(con, EXPORTS / "metadata.json", lignes)
     except Exception:
@@ -228,6 +364,8 @@ def main() -> int:
     log.info("   - Lignes de séries exportées : %s", formater(lignes))
     log.info("   - Fichiers series/ : %s (%.1f Mo au total)", fichiers, octets_series / 1e6)
     log.info("   - diversite.json : %.1f Ko", octets_diversite / 1e3)
+    log.info("   - cycles_de_vie.json : %s prénoms, %.1f Ko", formater(cycles), octets_cycles / 1e3)
+    log.info("   - survie_apres_le_pic.json : %.1f Ko", octets_survie / 1e3)
     log.info("   - Durée totale : %.2f s", time.perf_counter() - debut)
     log.info("=" * 60)
     return 0

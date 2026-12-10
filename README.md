@@ -2,7 +2,7 @@
 
 [![Pipeline](https://github.com/Majin-M/prenoms_france/actions/workflows/pipeline.yml/badge.svg)](https://github.com/Majin-M/prenoms_france/actions/workflows/pipeline.yml)
 
-Pipeline de données construit sur le **fichier des prénoms de l'INSEE** (édition juillet 2026, 6,6 millions de lignes) : ingestion traçable, modèle en couches dans DuckDB, 40 tests de qualité avec dbt, puis export JSON lu par le portfolio : [voir la page du projet](https://portfolio-data-lovat.vercel.app/projets/prenoms-de-france/).
+Pipeline de données construit sur le **fichier des prénoms de l'INSEE** (édition juillet 2026, 6,6 millions de lignes) : ingestion traçable, modèle en couches dans DuckDB, 63 tests de qualité avec dbt, puis export JSON lu par le portfolio : [voir la page du projet](https://portfolio-data-lovat.vercel.app/projets/prenoms-de-france/).
 
 **Stack** : Python (ingestion et export), DuckDB (stockage), dbt (transformations et tests), GitHub Actions (intégration continue).
 
@@ -18,16 +18,18 @@ Pipeline de données construit sur le **fichier des prénoms de l'INSEE** (édit
 |---|---|---|
 | `raw` | Copie fidèle du fichier source, avec la date de chargement et l'empreinte sha256 du fichier | `raw.prenoms` (table, `ingest.py`) |
 | `staging` | Nettoyage et typage, sans logique métier | `stg_insee__prenoms` (vue dbt) |
-| `marts` | Tables prêtes pour l'analyse et l'export | `mart_prenoms_serie_nationale`, `mart_diversite_prenoms_par_annee`, `mart_ecart_regions_france` (tables dbt) |
-| export | Fichiers JSON pour le portfolio, lignes publiées uniquement | `exports/series/<INITIALE>.json`, `diversite.json`, `ecart_regions.json`, `metadata.json` |
+| `marts` | Tables prêtes pour l'analyse et l'export | `mart_prenoms_serie_nationale`, `mart_diversite_prenoms_par_annee`, `mart_cycles_de_vie_prenoms`, `mart_survie_prenoms_apres_le_pic`, `mart_ecart_regions_france` (tables dbt) |
+| export | Fichiers JSON pour le portfolio, lignes publiées uniquement | `exports/series/<INITIALE>.json`, `diversite.json`, `cycles_de_vie.json`, `survie_apres_le_pic.json`, `ecart_regions.json`, `metadata.json` |
 
 | Mart | Grain | Contenu |
 |---|---|---|
 | `mart_prenoms_serie_nationale` | prénom, sexe, année | Naissances de 1900 à 2025, complétées par 0 ; `est_publie` ; part des naissances |
 | `mart_diversite_prenoms_par_annee` | année, sexe | Nombre de prénoms, part du top 10, prénoms couvrant la moitié des naissances, nombre effectif (inverse de l'indice de Simpson) |
+| `mart_cycles_de_vie_prenoms` | prénom, sexe | Pic de popularité, vitesse d'adoption avant le pic, durées de montée et de déclin, abandon observé ou non |
+| `mart_survie_prenoms_apres_le_pic` | groupe de vitesse, années depuis le pic | Courbes de survie de Kaplan-Meier par tercile de vitesse d'adoption |
 | `mart_ecart_regions_france` | année | Part des naissances du total France absentes de la somme des régions |
 
-Chaque colonne est décrite dans le [catalogue de données](docs/catalogue_de_donnees.md), les règles de nommage dans les [conventions de nommage](docs/conventions_de_nommage.md). Les sources des deux schémas sont dans `docs/` (draw.io).
+Chaque colonne est décrite dans le [catalogue de données](docs/catalogue_de_donnees.md), les règles de nommage dans les [conventions de nommage](docs/conventions_de_nommage.md), et les définitions, principes statistiques et références dans [méthodes et sources](docs/methodes_et_sources.md). Les sources des deux schémas sont dans `docs/` (draw.io).
 
 ## Ce que montrent les données
 
@@ -37,12 +39,16 @@ Chaque colonne est décrite dans le [catalogue de données](docs/catalogue_de_do
 
 **Les prénoms mixtes reviennent.** En 2025, 1,55 % des enfants (9 150) portent un prénom plus souvent donné à l'autre sexe cette année-là : sept fois plus qu'en 1982 (0,21 %), presque autant qu'en 1955, au temps des DOMINIQUE (1,69 %). En 2025, CAMILLE est même donné à plus de garçons (915) que de filles (640). CAMILLE passe de 35 % de filles dans les années 1900 à 93 % dans les années 1990, puis 51 % dans les années 2020 ; ANDREA et EDEN deviennent surtout des prénoms de garçon, CHARLIE de fille. MARIE a été donné à 26 755 garçons, surtout au début du siècle, et 90 des 100 prénoms de garçons les plus donnés l'ont été au moins une fois à une fille.
 
+**Un prénom adopté vite est abandonné vite.** Parmi les 5 076 prénoms dont la trajectoire est mesurable, ceux dont la part a monté le plus vite avant leur pic (plus de 19 % par an sur cinq ans) retombent sous 10 % de ce pic au bout de 19 ans en médiane, contre 23 ans pour les plus lents (moins de 9,4 % par an) ; vingt ans après le pic, 45 % des premiers sont encore vivants, contre 60 % des seconds. C'est le résultat de Berger et Le Mens (2009), retrouvé sur l'édition 2026 du fichier et sur une période plus longue que la leur. L'estimation est faite par la méthode de Kaplan-Meier, parce que 3 250 des 5 076 prénoms n'ont pas fini leur cycle : les écarter aurait réduit l'analyse aux prénoms anciens.
+
+**Mais un prénom ne redescend pas comme il est monté.** La montée dure 13 ans en médiane, le déclin 17 : 62 % des prénoms mettent plus de temps à être abandonnés qu'ils n'en ont mis à s'imposer, et la corrélation entre les deux durées est faible (0,18). La vitesse d'adoption raccourcit le déclin, elle ne le reflète pas.
+
 ## Exécution
 
 `run.ps1` enchaîne trois étapes et s'arrête à la première en échec :
 
 1. `ingest.py` télécharge le fichier INSEE, vérifie son schéma et remplace la table `raw.prenoms`.
-2. `dbt build` crée les modèles `staging` et `marts` et lance les 40 tests. Un test en échec bloque les modèles qui en dépendent.
+2. `dbt build` crée les modèles `staging` et `marts` et lance les 63 tests. Un test en échec bloque les modèles qui en dépendent.
 3. `export.py` écrit les fichiers JSON dans `exports/`, avec le résumé de l'exécution dbt (modèles, durées, tests par statut) dans `metadata.json`.
 
 À chaque push et pull request sur `main`, GitHub Actions ([pipeline.yml](.github/workflows/pipeline.yml)) rejoue tout le pipeline sur Linux avec le vrai fichier INSEE ; un test en échec fait échouer le workflow. Les versions de Python et des dépendances sont figées (`requirements.txt`). Les données ne changent qu'une fois par an, à chaque édition de l'INSEE : le portfolio garde une copie des fichiers JSON.
@@ -66,10 +72,10 @@ Chaque colonne est décrite dans le [catalogue de données](docs/catalogue_de_do
 
 ## Qualité des données
 
-40 tests dbt, lancés à chaque `dbt build` :
+63 tests dbt, lancés à chaque `dbt build` :
 
-- **28 tests génériques** : `not_null`, `unique` et `accepted_values`, sur les colonnes de chaque modèle.
-- **11 tests singuliers bloquants** : grain unique, effectifs multiples de 5, rang ordonné par effectif, années continues depuis 1900, couverture de chaque zone (Mayotte à partir de 2012), cohérence des codes géographiques avec leur niveau, absence de ligne de regroupement des prénoms rares, série nationale complète, conservation des naissances entre staging et mart, somme des parts égale à 1, cohérence des indicateurs de diversité.
+- **47 tests génériques** : `not_null`, `unique` et `accepted_values`, sur les colonnes de chaque modèle.
+- **15 tests singuliers bloquants** : grain unique, effectifs multiples de 5, rang ordonné par effectif, années continues depuis 1900, couverture de chaque zone (Mayotte à partir de 2012), cohérence des codes géographiques avec leur niveau, absence de ligne de regroupement des prénoms rares, série nationale complète, conservation des naissances entre staging et mart, somme des parts égale à 1, cohérence des indicateurs de diversité, jalons des cycles de vie dans l'ordre, un seul cycle par prénom, courbe de survie décroissante entre 0 et 1, groupes de vitesse couvrant exactement la population étudiée.
 - **1 avertissement** : écart entre la somme des régions et le total France.
 
 Les constats qui justifient chaque test sont détaillés dans [NOTES.md](NOTES.md).
@@ -86,6 +92,8 @@ Les constats qui justifient chaque test sont détaillés dans [NOTES.md](NOTES.m
 - **Les indicateurs de diversité sous-estiment la diversité réelle**, puisque les prénoms les plus rares ne sont pas comptés.
 - **`rang` départage les ex aequo dans un ordre arbitraire.** Il classe bien les prénoms par effectif, de 1 à n, mais 95,6 % des lignes partagent leur effectif avec un autre prénom de la même année, du même sexe et de la même zone, et l'ordre entre eux n'est ni alphabétique ni expliqué. Au niveau France, la moitié des lignes valent 5 : leur rang ne dit rien. Pour un classement stable, recalculer le rang sur `nombre_naissances`.
 - **Des prénoms existent avec et sans tiret** (JEAN-PIERRE et JEANPIERRE, LOU-ANNE et LOUANNE) : 416 cas au niveau France. Certains sont de vraies orthographes, d'autres des erreurs de saisie, et le fichier ne permet pas de les distinguer. Ils ne sont pas regroupés ; la forme minoritaire pèse 0,04 % des naissances.
+- **Le codage des accents change en cours de série.** Chaque graphie est comptée à part (KEVIN, KÉVIN, KÈVIN), et la répartition entre graphies varie avec la saisie, pas seulement avec le choix des parents : beaucoup d'accents disparaissent en 1999 (KÉVIN passe de 1 160 à 205), puis reviennent en 2010-2012 (CHLOE passe de 5 à 1 850). En 2010, le nombre de prénoms de filles augmente de 525 en graphies, mais baisse de 96 sans accent. Pour suivre un prénom ou la diversité dans le temps, il faut regrouper les graphies sans accent.
+- **Le sexe ne se déduit pas du prénom.** Des naissances portent un prénom surtout donné à l'autre sexe (10 filles prénommées KEVIN, 530 JEAN). 716 prénoms ont un sexe minoritaire sous 1 % : 46 845 naissances, 0,05 % du fichier. Le fichier ne distingue pas un choix des parents d'une erreur de saisie, et rien ne justifie de présumer l'erreur : ces naissances sont gardées et montrées telles quelles.
 
 ## Données source
 

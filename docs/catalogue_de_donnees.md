@@ -10,6 +10,8 @@ Description des tables produites par le pipeline, de la source aux fichiers expo
 | `staging` | `staging.stg_insee__prenoms` | vue | prénom, sexe, année, zone | 6 622 949 |
 | `marts` | `marts.mart_prenoms_serie_nationale` | table | prénom, sexe, année | 6 594 840 |
 | `marts` | `marts.mart_diversite_prenoms_par_annee` | table | année, sexe | 252 |
+| `marts` | `marts.mart_cycles_de_vie_prenoms` | table | prénom, sexe | 6 437 |
+| `marts` | `marts.mart_survie_prenoms_apres_le_pic` | table | groupe de vitesse, années depuis le pic | 251 |
 | `marts` | `marts.mart_ecart_regions_france` | table | année | 126 |
 
 ![Flux de données, du fichier Parquet aux fichiers JSON](img/flux_de_donnees.png)
@@ -96,6 +98,48 @@ Indicateurs de diversité des prénoms donnés chaque année, au niveau France.
 
 **À savoir** : les prénoms trop rares ne sont pas dans le fichier, donc ces indicateurs sous-estiment la diversité réelle. Mayotte entre dans le périmètre en 2012 et apporte environ 2 % des prénoms publiés chaque année.
 
+## `marts.mart_cycles_de_vie_prenoms`
+
+Trajectoire de chaque prénom entré dans le risque : décollage, pic, vitesse d'adoption, abandon. Les définitions reprennent Berger & Le Mens, *How adoption speed affects the abandonment of cultural tastes*, PNAS, 2009.
+
+- **Grain** : un prénom, un sexe.
+- **Source** : `mart_prenoms_serie_nationale`.
+- **Périmètre** : prénoms ayant atteint au moins 30 naissances une année.
+
+| Colonne | Type | Description | Exemple |
+|---|---|---|---|
+| `prenom` | VARCHAR | Prénom en majuscules | `SANDRA` |
+| `sexe` | VARCHAR | `M` ou `F` | `F` |
+| `total_naissances` | INTEGER | Naissances publiées, toutes années confondues | `103915` |
+| `annee_entree_risque` | INTEGER | Première année à au moins 30 naissances | `1953` |
+| `annee_pic` | INTEGER | Année où la part parmi les naissances du même sexe est maximale | `1973` |
+| `part_pic` | DOUBLE | Part atteinte au pic, entre 0 et 1 | `0.0186` |
+| `annee_abandon` | INTEGER | Première année après le pic sous 10 % de la part du pic ; `NULL` si le cycle n'est pas terminé | `1998` |
+| `est_abandonne` | BOOLEAN | Vrai si l'abandon est observé dans la période couverte | `true` |
+| `duree_montee` | INTEGER | Années entre le dernier passage sous 10 % du pic et le pic | `8` |
+| `duree_declin` | INTEGER | Années entre le pic et l'abandon ; `NULL` si le cycle n'est pas terminé | `25` |
+| `duree_observee` | INTEGER | Recul depuis le pic : jusqu'à l'abandon, ou jusqu'à la dernière année publiée | `25` |
+| `vitesse_adoption` | DOUBLE | Croissance annuelle moyenne de la part sur les cinq ans précédant le pic | `0.3945` |
+| `est_eligible` | BOOLEAN | Prénom né après 1900 et vitesse calculable : population d'analyse | `true` |
+
+## `marts.mart_survie_prenoms_apres_le_pic`
+
+Courbes de survie de Kaplan-Meier après le pic, par tercile de vitesse d'adoption. Les prénoms dont le cycle n'est pas terminé sont censurés à droite plutôt qu'écartés.
+
+- **Grain** : un groupe de vitesse, un nombre d'années depuis le pic.
+- **Source** : `mart_cycles_de_vie_prenoms`, lignes éligibles.
+
+| Colonne | Type | Description | Exemple |
+|---|---|---|---|
+| `groupe_vitesse` | VARCHAR | Tercile de vitesse : `lent`, `moyen` ou `rapide` | `rapide` |
+| `annees_depuis_pic` | INTEGER | Années écoulées depuis le pic | `19` |
+| `nombre_prenoms` | INTEGER | Effectif du groupe, constant sur la courbe | `1692` |
+| `vitesse_min` | DOUBLE | Vitesse la plus faible du groupe | `0.1911` |
+| `vitesse_max` | DOUBLE | Vitesse la plus forte du groupe | `2.2618` |
+| `nombre_a_risque` | INTEGER | Prénoms encore suivis à cette échéance | `363` |
+| `nombre_abandons` | INTEGER | Prénoms abandonnés exactement à cette échéance | `24` |
+| `survie` | DOUBLE | Probabilité d'être encore au-dessus de 10 % du pic | `0.4813` |
+
 ## `marts.mart_ecart_regions_france`
 
 Écart annuel entre le total France et la somme des régions, tous sexes confondus. Un prénom publié au niveau national peut être trop rare dans chaque région pour y figurer.
@@ -118,5 +162,7 @@ Indicateurs de diversité des prénoms donnés chaque année, au niveau France.
 |---|---|---|
 | `series/<INITIALE>.json` | `{"STEVEN": {"M": [[1946, 5], [1949, 5], ...]}}` : un fichier par initiale, sans accent et en majuscule (ÉLODIE est dans `E.json`) ; une année absente vaut 0 | `mart_prenoms_serie_nationale` |
 | `diversite.json` | Une ligne par année et par sexe, avec toutes les colonnes du mart | `mart_diversite_prenoms_par_annee` |
+| `cycles_de_vie.json` | `colonnes` (ordre des valeurs), `prenoms` (une liste par prénom) et `resume` (médianes, corrélations, effectifs) | `mart_cycles_de_vie_prenoms` |
+| `survie_apres_le_pic.json` | `groupes` (effectif, bornes du tercile, médiane de survie) et `courbes` (`{"rapide": [[annees, survie, nombre_a_risque], ...]}`) | `mart_survie_prenoms_apres_le_pic` |
 | `ecart_regions.json` | Une ligne par année, avec toutes les colonnes du mart | `mart_ecart_regions_france` |
 | `metadata.json` | Date de génération, empreinte de la source, années couvertes, nombres de lignes, règles de lecture, résumé de la dernière exécution dbt | Staging et `dbt/target/run_results.json` |
